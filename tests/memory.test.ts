@@ -14,9 +14,11 @@ const scratch = join(dirname(fileURLToPath(import.meta.url)), '..', 'scratch', '
 mkdirSync(scratch, { recursive: true });
 const runDir = mkdtempSync(join(scratch, 'memory-'));
 const dbFile = join(runDir, 'memory.db');
+const sessionsDir = join(runDir, 'sessions');
+mkdirSync(sessionsDir);
 const cfg: DshMemoryAccess = { ...resolveAccessConfig(dshMemoryDefaults()), enabled: true, dbFile, allowedProjects: ['alpha'] };
 const worldConfig = (): DshMemoryConfigSection => ({
-  ...cfg, allowedProjects: cfg.allowedProjects.join(','), levels: cfg.levels.join(','), writeLevels: cfg.writeLevels.join(','),
+  ...cfg, sessionsDir, allowedProjects: cfg.allowedProjects.join(','), levels: cfg.levels.join(','), writeLevels: cfg.writeLevels.join(','),
   watchTrigger: 'debounce',
   // v0.3.0 的原文镜像字段也要还原成配置里的文本形态（rawBuckets 是数组）
   rawBuckets: cfg.rawBuckets.join(','),
@@ -338,6 +340,16 @@ test('writeEnabled=false 时写入工具明确失败，读工具不受影响', a
     const denied = await failure(world, { level: 'fact', project: 'alpha', content: 'x', keywords: ['k'] });
     assert.equal(denied.code, 'write_disabled');
     assert.equal(JSON.parse(await tool(world, 'dshmemory_search').handler({ query: 'shared', project: 'alpha' }, {} as ToolCallContext) as string).ok, true);
+  } finally { await world.stop(); }
+});
+
+test('dshmemory_status reports a missing session source separately from the database', async () => {
+  const world = new DshMemoryWorld({ ...worldConfig(), sessionsDir: join(runDir, 'absent-sessions') });
+  await world.start(fakeHost([]));
+  try {
+    const report = JSON.parse(await tool(world, 'dshmemory_status').handler({}, {} as ToolCallContext) as string);
+    assert.equal(report.running, true);
+    assert.match(report.lastError, /DSH 源会话目录不可用/);
   } finally { await world.stop(); }
 });
 
